@@ -30,10 +30,10 @@
       border: 1px solid #38bdf8; padding: 12px 24px; border-radius: 999px; font-size: 16px;
     }
     #log { max-width: 340px; text-align: center; font-size: 14px; color: #bae6fd; min-height: 42px; }
+  img.core { object-fit: cover; padding: 0; }
   </style>
 </head>
 <body>
-  <div class="wrap">
     <div id="core" class="core"><img src="Jarvis.gif" alt="واجهة جارفيس المتحركة" /></div>
     <div id="log">جاهز. اضغط للتجربة الصوتية.</div>
     <button id="talk">تفعيل جارفيس</button>
@@ -42,7 +42,7 @@
     const core = document.getElementById("core");
     const log = document.getElementById("log");
     document.getElementById("talk").onclick = () => {
-      const msg = "تحت أمرك. النظام جاهز للمتابعة.";
+      const msg = "Hallo sir. النظام جاهز للمتابعة.";
       log.textContent = msg;
       core.classList.add("active");
       const u = new SpeechSynthesisUtterance(msg);
