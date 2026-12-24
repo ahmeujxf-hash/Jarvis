@@ -1,50 +1,64 @@
+let voices = [];
+const live = new Set(); // يمنع Safari من مسح الجملة قبل ما تخلص
+
+function loadVoices() {
+  if ("speechSynthesis" in window) voices = speechSynthesis.getVoices() || [];
+}
+loadVoices();
+window.speechSynthesis?.addEventListener?.("voiceschanged", loadVoices);
+
+// فتح الصوت على iOS من أول لمسة
+document.addEventListener("click", () => {
+  if (!("speechSynthesis" in window)) return;
+  const u = new SpeechSynthesisUtterance(" ");
+  u.volume = 0;
+  speechSynthesis.speak(u);
+  loadVoices();
+}, { once: true, capture: true });
+
+function pickVoice(isArabic) {
+  if (!voices.length) loadVoices();
+  const lang = (v) => v.lang.replace("_", "-").toLowerCase();
+  if (isArabic) {
+    return voices.find((v) => lang(v).startsWith("ar"));
+  }
+  return (
+    voices.find((v) => /daniel/i.test(v.name) && lang(v) === "en-gb") ||
+    voices.find((v) => /arthur/i.test(v.name)) ||
+    voices.find((v) => lang(v) === "en-gb") ||
+    voices.find((v) => lang(v).startsWith("en"))
+  );
+}
+
 function speak(text, { interrupt = true, onDone = null } = {}) {
   if (!("speechSynthesis" in window)) {
     if (onDone) onDone();
     return;
   }
 
-  try {
-    if (interrupt) speechSynthesis.cancel();
-  } catch (_) {}
+  if (interrupt && (speechSynthesis.speaking || speechSynthesis.pending)) {
+    live.clear(); // الجمل الملغية ماتشغلش onDone
+    speechSynthesis.cancel();
+  }
 
   const isArabic = /[\u0600-\u06FF]/.test(text);
   const utterance = new SpeechSynthesisUtterance(text);
-  const voices = speechSynthesis.getVoices() || [];
+  const voice = pickVoice(isArabic);
+  if (voice) utterance.voice = voice;
+  utterance.lang = voice ? voice.lang : isArabic ? "ar-SA" : "en-GB";
+  utterance.pitch = isArabic ? 1.0 : 0.85;
+  utterance.rate = isArabic ? 1.0 : 0.95;
 
-  if (isArabic) {
-    const arVoice = voices.find((v) => /^ar([-_]|$)/i.test(v.lang));
-    utterance.lang = arVoice ? arVoice.lang : "ar-SA";
-    if (arVoice) utterance.voice = arVoice;
-    utterance.pitch = 1.0;
-    utterance.rate = 1.0;
-  } else {
-    const enVoice =
-      voices.find((v) => /en-GB/i.test(v.lang)) ||
-      voices.find((v) => /^en([-_]|$)/i.test(v.lang));
-    utterance.lang = enVoice ? enVoice.lang : "en-GB";
-    if (enVoice) utterance.voice = enVoice;
-    utterance.pitch = 0.85;
-    utterance.rate = 0.95;
-  }
-
+  const done = () => {
+    if (!live.delete(utterance)) return;
+    if (!live.size) core.classList.remove("active");
+    if (onDone) onDone();
+  };
   utterance.onstart = () => core.classList.add("active");
-  utterance.onend = () => {
-    core.classList.remove("active");
-    if (onDone) onDone();
-  };
-  utterance.onerror = () => {
-    core.classList.remove("active");
-    if (onDone) onDone();
-  };
+  utterance.onend = done;
+  utterance.onerror = done;
 
-  // خدعة iOS: أحياناً يحتاج استدعاء بسيط بعد مللي ثانية
-  setTimeout(() => {
-    try {
-      speechSynthesis.resume();
-      speechSynthesis.speak(utterance);
-    } catch (_) {
-      if (onDone) onDone();
-    }
-  }, 60);
+  live.add(utterance);
+  speechSynthesis.resume();
+  speechSynthesis.speak(utterance); // من غير setTimeout
 }
