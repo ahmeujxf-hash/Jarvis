@@ -8,70 +8,103 @@
   <meta http-equiv="Expires" content="0" />
   <title>JARVIS UI</title>
   <style>
+    * {
+      box-sizing: border-box;
+    }
+
+    html,
     body {
-      margin: 0; height: 100vh; display: grid; place-items: center;
-      background: radial-gradient(circle at center, #0b1b33 0%, #03060c 75%);
-      color: #7dd3fc; font-family: system-ui, sans-serif; overflow: hidden;
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      overflow: hidden;
+      background: #03060c;
     }
-    .wrap { display: flex; flex-direction: column; align-items: center; gap: 28px; }
-    .core {
-      width: min(640px, 84vw); aspect-ratio: 640 / 368; height: auto; border-radius: 24px;
-      border: 2px solid rgba(56, 189, 248, 0.7);
-      box-shadow: 0 0 35px rgba(56, 189, 248, 0.35), inset 0 0 30px rgba(56, 189, 248, 0.25);
-      display: grid; place-items: center; position: relative; overflow: hidden; transition: transform 0.2s ease;
+
+    #core {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
     }
-    .core::before {
-      content: ""; position: absolute; inset: 10px; border-radius: 16px;
-      border: 1px dashed rgba(125, 211, 252, 0.65);
-      animation: spin 10s linear infinite;
+
+    #core img {
+      width: 100%;
+      height: 100%;
+      display: block;
+      object-fit: cover;
+      object-position: center;
+      transition: filter 0.2s ease, transform 0.2s ease;
     }
-    .core img { width: 100%; height: 100%; object-fit: cover; }
-    .core.active { transform: scale(1.08); box-shadow: 0 0 65px rgba(56, 189, 248, 0.8); }
-    @keyframes spin { to { transform: rotate(360deg); } }
-    button {
-      background: rgba(14, 165, 233, 0.18); color: #e0f2fe;
-      border: 1px solid #38bdf8; padding: 12px 24px; border-radius: 999px; font-size: 16px;
+
+    #core.active img {
+      transform: scale(1.015);
+      filter: brightness(1.12);
     }
-    #log { max-width: 340px; text-align: center; font-size: 14px; color: #bae6fd; min-height: 42px; }
-  img.core { object-fit: cover; padding: 0; }
   </style>
 </head>
 <body>
-    <div id="core" class="core"><img src="Jarvis.gif" alt="واجهة جارفيس المتحركة" /></div>
-    <div id="log">جاهز. اضغط للتجربة الصوتية.</div>
-    <button id="talk">تفعيل جارفيس</button>
+  <div id="core">
+    <img src="Jarvis.gif" alt="واجهة جارفيس المتحركة" />
   </div>
+
   <script>
     const core = document.getElementById("core");
-    const log = document.getElementById("log");
-    document.getElementById("talk").onclick = () => {
-      const msg = "Hallo sir.";
-      log.textContent = msg;
-      core.classList.add("active");
+    let hasSpoken = false;
+
+    function speakWelcome() {
+      if (hasSpoken) return;
+
+      const message = "Hallo sir.";
       const voices = speechSynthesis.getVoices();
       const maleVoiceHint = /\b(daniel|george|ryan|arthur|oliver|alex|david|guy|james|thomas|aaron|lee|tom|male)\b/i;
       const femaleVoiceHint = /\b(female|samantha|victoria|zira|susan|aria|sonia|jenny|eva|karen)\b/i;
-      const englishVoices = voices.filter(voice => /^en[-_]/i.test(voice.lang));
-      const voiceScore = voice => {
+      const englishVoices = voices.filter((voice) => /^en[-_]/i.test(voice.lang));
+      const voiceScore = (voice) => {
         const name = voice.name.toLowerCase();
         return (voice.lang.toLowerCase().startsWith("en-gb") ? 10 : 0)
           + (maleVoiceHint.test(name) ? 30 : 0)
           - (femaleVoiceHint.test(name) ? 30 : 0);
       };
       const voice = englishVoices.sort((a, b) => voiceScore(b) - voiceScore(a))[0];
-      const u = new SpeechSynthesisUtterance(msg);
+      const utterance = new SpeechSynthesisUtterance(message);
+
       if (voice) {
-        u.voice = voice;
-        u.lang = voice.lang;
+        utterance.voice = voice;
+        utterance.lang = voice.lang;
       } else {
-        u.lang = "en-GB";
+        utterance.lang = "en-GB";
       }
-      u.pitch = 0.78;
-      u.rate = 0.92;
-      u.onend = () => core.classList.remove("active");
+
+      utterance.pitch = 0.78;
+      utterance.rate = 0.92;
+      utterance.onstart = () => core.classList.add("active");
+      utterance.onend = () => core.classList.remove("active");
+
+      hasSpoken = true;
       speechSynthesis.cancel();
-      speechSynthesis.speak(u);
-    };
+      speechSynthesis.speak(utterance);
+    }
+
+    window.addEventListener("load", () => {
+      speakWelcome();
+
+      if (speechSynthesis.onvoiceschanged !== undefined) {
+        speechSynthesis.onvoiceschanged = speakWelcome;
+      }
+
+      // If the browser blocks speech on an initial automatic load,
+      // the first touch or key press starts it once.
+      const fallback = () => {
+        speakWelcome();
+        window.removeEventListener("pointerdown", fallback);
+        window.removeEventListener("keydown", fallback);
+      };
+
+      window.addEventListener("pointerdown", fallback, { once: true });
+      window.addEventListener("keydown", fallback, { once: true });
+    });
   </script>
 </body>
 </html>
