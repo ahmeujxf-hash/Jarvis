@@ -46,43 +46,70 @@
 
     .hud {
       position: fixed;
-      left: 16px;
-      right: 16px;
+      left: 14px;
+      right: 14px;
       bottom: 20px;
       z-index: 10;
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
-      gap: 12px;
+      gap: 10px;
       pointer-events: none;
     }
 
     .status {
-      background: rgba(3, 6, 12, 0.72);
+      flex: 1 1 180px;
+      background: rgba(3, 6, 12, 0.78);
       color: #cfefff;
       border: 1px solid rgba(56, 189, 248, 0.35);
       border-radius: 999px;
       padding: 8px 14px;
       font-size: 13px;
       backdrop-filter: blur(8px);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .controls {
+      display: flex;
+      gap: 8px;
+      pointer-events: auto;
     }
 
     .mic-btn {
-      pointer-events: auto;
-      background: rgba(14, 116, 144, 0.85);
+      background: rgba(14, 116, 144, 0.88);
       color: #fff;
       border: 1px solid rgba(125, 211, 252, 0.6);
       border-radius: 999px;
-      padding: 10px 16px;
-      font-size: 14px;
+      padding: 10px 14px;
+      font-size: 13px;
       font-weight: 600;
       cursor: pointer;
       backdrop-filter: blur(8px);
     }
 
     .mic-btn.listening {
-      background: rgba(2, 132, 199, 0.95);
+      background: rgba(2, 132, 199, 0.96);
       box-shadow: 0 0 18px rgba(56, 189, 248, 0.65);
+    }
+
+    .ptt-btn {
+      background: rgba(15, 23, 42, 0.9);
+      color: #7dd3fc;
+      border: 1px solid rgba(56, 189, 248, 0.55);
+      border-radius: 999px;
+      padding: 10px 14px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      backdrop-filter: blur(8px);
+    }
+
+    .ptt-btn.active {
+      background: rgba(56, 189, 248, 0.25);
+      color: #fff;
     }
   </style>
 </head>
@@ -93,21 +120,29 @@
 
   <div class="hud">
     <div id="status" class="status">اضغط لتفعيل جارفيس</div>
-    <button id="micBtn" class="mic-btn" type="button">تفعيل الميكروفون</button>
+    <div class="controls">
+      <button id="pttBtn" class="ptt-btn" type="button">تحدث الآن</button>
+      <button id="micBtn" class="mic-btn" type="button">تفعيل الميكروفون</button>
+    </div>
   </div>
 
   <script>
     const core = document.getElementById("core");
     const statusEl = document.getElementById("status");
     const micBtn = document.getElementById("micBtn");
+    const pttBtn = document.getElementById("pttBtn");
 
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-    let recognition = null;
-    let listeningEnabled = false;
+
+    let continuousRec = null;
+    let pttRec = null;
+    let continuousEnabled = false;
+    let pttActive = false;
     let hasWelcomed = false;
-    let lastWakeReplyAt = 0;
+    let lastReplyAt = 0;
 
     function pickBritishMaleVoice() {
+      if (!("speechSynthesis" in window)) return null;
       const voices = speechSynthesis.getVoices();
       const maleVoiceHint = /\b(daniel|george|ryan|arthur|oliver|alex|david|guy|james|thomas|aaron|lee|tom|male)\b/i;
       const femaleVoiceHint = /\b(female|samantha|victoria|zira|susan|aria|sonia|jenny|eva|karen)\b/i;
@@ -163,118 +198,208 @@
       speechSynthesis.speak(utterance);
     }
 
-    function replyToJarvis(transcript) {
-      const now = Date.now();
-      if (now - lastWakeReplyAt < 2500) return;
-      lastWakeReplyAt = now;
-
-      const clean = transcript.toLowerCase().trim();
-      let reply = "Yes, sir. How can I help?";
+    function buildReply(transcript) {
+      const clean = (transcript || "").toLowerCase().trim();
 
       if (clean.includes("time") || clean.includes("الوقت") || clean.includes("الساعة")) {
         const nowTime = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-        reply = `It is ${nowTime}, sir.`;
-      } else if (clean.includes("status") || clean.includes("report") || clean.includes("كيف حالك")) {
-        reply = "All systems are online and ready, sir.";
+        return `It is ${nowTime}, sir.`;
       }
 
+      if (clean.includes("status") || clean.includes("report") || clean.includes("كيف حالك")) {
+        return "All systems are online and ready, sir.";
+      }
+
+      return "Yes, sir. How can I help?";
+    }
+
+    function respondToUser(transcript, { bypassCooldown = false } = {}) {
+      const now = Date.now();
+      if (!bypassCooldown && now - lastReplyAt < 2200) return;
+      lastReplyAt = now;
+
+      const reply = buildReply(transcript);
       statusEl.textContent = `جارفيس: ${reply}`;
+
       speak(reply, {
         interrupt: true,
         onDone: () => {
-          if (listeningEnabled) {
+          if (continuousEnabled) {
             statusEl.textContent = "أستمع... قل Jarvis";
+          } else if (!pttActive) {
+            statusEl.textContent = "جاهز — اضغط تحدث الآن";
           }
         }
       });
     }
 
-    function setupRecognition() {
-      if (!SpeechRecognition) {
-        statusEl.textContent = "المتصفح لا يدعم الاستماع الصوتي؛ اضغط للرد";
-        return null;
+    function handleTranscript(transcript, { fromPtt = false } = {}) {
+      const trimmed = (transcript || "").trim();
+      if (!trimmed) {
+        if (fromPtt) respondToUser("jarvis", { bypassCooldown: true });
+        return;
       }
+
+      statusEl.textContent = `سمعت: ${trimmed}`;
+      const normalized = trimmed.toLowerCase();
+
+      if (fromPtt || normalized.includes("jarvis") || normalized.includes("جارفيس")) {
+        respondToUser(normalized, { bypassCooldown: fromPtt });
+      }
+    }
+
+    function createRecognizer({ continuous, onFinalOrInterim, onStop }) {
+      if (!SpeechRecognition) return null;
 
       const rec = new SpeechRecognition();
       rec.lang = "en-US";
-      rec.continuous = true;
+      rec.continuous = continuous;
       rec.interimResults = true;
-
-      rec.onstart = () => {
-        listeningEnabled = true;
-        micBtn.classList.add("listening");
-        micBtn.textContent = "إيقاف الميكروفون";
-        statusEl.textContent = "أستمع... قل Jarvis";
-      };
 
       rec.onresult = (event) => {
         let combined = "";
         for (let i = event.resultIndex; i < event.results.length; i++) {
           combined += " " + event.results[i][0].transcript;
         }
-        const normalized = combined.toLowerCase();
-
-        if (normalized.includes("jarvis") || normalized.includes("جارفيس")) {
-          replyToJarvis(normalized);
-        }
+        onFinalOrInterim(combined.trim());
       };
 
       rec.onerror = (event) => {
         if (event.error === "not-allowed" || event.error === "service-not-allowed") {
-          listeningEnabled = false;
+          continuousEnabled = false;
+          pttActive = false;
           micBtn.classList.remove("listening");
+          pttBtn.classList.remove("active");
           micBtn.textContent = "تفعيل الميكروفون";
           statusEl.textContent = "تم رفض إذن الميكروفون من المتصفح";
         }
       };
 
       rec.onend = () => {
-        if (listeningEnabled) {
-          try {
-            rec.start();
-          } catch (_) {}
-        } else {
-          micBtn.classList.remove("listening");
-          micBtn.textContent = "تفعيل الميكروفون";
-        }
+        onStop();
       };
 
       return rec;
     }
 
-    function startJarvisSession() {
+    function startContinuousMic() {
       if (!hasWelcomed) {
         hasWelcomed = true;
         speak("Hello, sir.");
       }
 
-      if (!recognition) {
-        recognition = setupRecognition();
+      if (!SpeechRecognition) {
+        statusEl.textContent = "المتصفح لا يدعم الاستماع؛ تم الرد مباشرة";
+        respondToUser("jarvis", { bypassCooldown: true });
+        return;
       }
 
-      if (recognition && !listeningEnabled) {
-        try {
-          recognition.start();
-        } catch (_) {}
-      } else if (!recognition) {
-        replyToJarvis("jarvis");
+      if (pttActive && pttRec) {
+        pttActive = false;
+        pttBtn.classList.remove("active");
+        try { pttRec.stop(); } catch (_) {}
+      }
+
+      continuousEnabled = true;
+      micBtn.classList.add("listening");
+      micBtn.textContent = "إيقاف الميكروفون";
+      statusEl.textContent = "أستمع... قل Jarvis";
+
+      if (!continuousRec) {
+        continuousRec = createRecognizer({
+          continuous: true,
+          onFinalOrInterim: (text) => handleTranscript(text, { fromPtt: false }),
+          onStop: () => {
+            if (continuousEnabled) {
+              try { continuousRec.start(); } catch (_) {}
+            } else {
+              micBtn.classList.remove("listening");
+              micBtn.textContent = "تفعيل الميكروفون";
+            }
+          }
+        });
+      }
+
+      try {
+        continuousRec.start();
+      } catch (_) {}
+    }
+
+    function stopContinuousMic() {
+      continuousEnabled = false;
+      micBtn.classList.remove("listening");
+      micBtn.textContent = "تفعيل الميكروفون";
+      statusEl.textContent = "الميكروفون متوقف";
+      if (continuousRec) {
+        try { continuousRec.stop(); } catch (_) {}
+      }
+    }
+
+    function triggerPushToTalk() {
+      if (!hasWelcomed) {
+        hasWelcomed = true;
+      }
+
+      if (continuousEnabled) {
+        stopContinuousMic();
+      }
+
+      if (!SpeechRecognition) {
+        respondToUser("jarvis", { bypassCooldown: true });
+        return;
+      }
+
+      let heardText = "";
+      let handled = false;
+      pttActive = true;
+      pttBtn.classList.add("active");
+      statusEl.textContent = "تحدث الآن...";
+
+      if (pttRec) {
+        try { pttRec.abort(); } catch (_) {}
+      }
+
+      pttRec = createRecognizer({
+        continuous: false,
+        onFinalOrInterim: (text) => {
+          heardText = text;
+          if (text) {
+            statusEl.textContent = `سمعت: ${text}`;
+          }
+        },
+        onStop: () => {
+          pttActive = false;
+          pttBtn.classList.remove("active");
+          if (!handled) {
+            handled = true;
+            handleTranscript(heardText, { fromPtt: true });
+          }
+        }
+      });
+
+      try {
+        pttRec.start();
+      } catch (_) {
+        pttActive = false;
+        pttBtn.classList.remove("active");
+        respondToUser("jarvis", { bypassCooldown: true });
       }
     }
 
     micBtn.addEventListener("click", (e) => {
       e.stopPropagation();
-      if (listeningEnabled && recognition) {
-        listeningEnabled = false;
-        recognition.stop();
-        micBtn.classList.remove("listening");
-        micBtn.textContent = "تفعيل الميكروفون";
-        statusEl.textContent = "الميكروفون متوقف";
-        return;
+      if (continuousEnabled) {
+        stopContinuousMic();
+      } else {
+        startContinuousMic();
       }
-      startJarvisSession();
     });
 
-    // أول لمسة على الشاشة تشغّل الترحيب لو كان محجوباً
+    pttBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      triggerPushToTalk();
+    });
+
     window.addEventListener("pointerdown", () => {
       if (!hasWelcomed) {
         hasWelcomed = true;
