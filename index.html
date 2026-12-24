@@ -48,9 +48,26 @@
       const msg = "Hallo sir.";
       log.textContent = msg;
       core.classList.add("active");
+      const voices = speechSynthesis.getVoices();
+      const maleVoiceHint = /\b(daniel|george|ryan|arthur|oliver|alex|david|guy|james|thomas|aaron|lee|tom|male)\b/i;
+      const femaleVoiceHint = /\b(female|samantha|victoria|zira|susan|aria|sonia|jenny|eva|karen)\b/i;
+      const englishVoices = voices.filter(voice => /^en[-_]/i.test(voice.lang));
+      const voiceScore = voice => {
+        const name = voice.name.toLowerCase();
+        return (voice.lang.toLowerCase().startsWith("en-gb") ? 10 : 0)
+          + (maleVoiceHint.test(name) ? 30 : 0)
+          - (femaleVoiceHint.test(name) ? 30 : 0);
+      };
+      const voice = englishVoices.sort((a, b) => voiceScore(b) - voiceScore(a))[0];
       const u = new SpeechSynthesisUtterance(msg);
-      u.lang = "en-US";
-      u.rate = 1.02;
+      if (voice) {
+        u.voice = voice;
+        u.lang = voice.lang;
+      } else {
+        u.lang = "en-GB";
+      }
+      u.pitch = 0.78;
+      u.rate = 0.92;
       u.onend = () => core.classList.remove("active");
       speechSynthesis.cancel();
       speechSynthesis.speak(u);
