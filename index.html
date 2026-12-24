@@ -19,6 +19,7 @@
       margin: 0;
       overflow: hidden;
       background: #03060c;
+      font-family: system-ui, -apple-system, sans-serif;
     }
 
     #core {
@@ -39,8 +40,49 @@
     }
 
     #core.active img {
-      transform: scale(1.015);
-      filter: brightness(1.12);
+      transform: scale(1.02);
+      filter: brightness(1.15);
+    }
+
+    .hud {
+      position: fixed;
+      left: 16px;
+      right: 16px;
+      bottom: 20px;
+      z-index: 10;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      pointer-events: none;
+    }
+
+    .status {
+      background: rgba(3, 6, 12, 0.72);
+      color: #cfefff;
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      border-radius: 999px;
+      padding: 8px 14px;
+      font-size: 13px;
+      backdrop-filter: blur(8px);
+    }
+
+    .mic-btn {
+      pointer-events: auto;
+      background: rgba(14, 116, 144, 0.85);
+      color: #fff;
+      border: 1px solid rgba(125, 211, 252, 0.6);
+      border-radius: 999px;
+      padding: 10px 16px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      backdrop-filter: blur(8px);
+    }
+
+    .mic-btn.listening {
+      background: rgba(2, 132, 199, 0.95);
+      box-shadow: 0 0 18px rgba(56, 189, 248, 0.65);
     }
   </style>
 </head>
@@ -49,26 +91,50 @@
     <img src="Jarvis.gif" alt="واجهة جارفيس المتحركة" />
   </div>
 
+  <div class="hud">
+    <div id="status" class="status">اضغط لتفعيل جارفيس</div>
+    <button id="micBtn" class="mic-btn" type="button">تفعيل الميكروفون</button>
+  </div>
+
   <script>
     const core = document.getElementById("core");
-    let hasSpoken = false;
+    const statusEl = document.getElementById("status");
+    const micBtn = document.getElementById("micBtn");
 
-    function speakWelcome() {
-      if (hasSpoken) return;
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    let recognition = null;
+    let listeningEnabled = false;
+    let hasWelcomed = false;
+    let lastWakeReplyAt = 0;
 
-      const message = "Hallo sir.";
+    function pickBritishMaleVoice() {
       const voices = speechSynthesis.getVoices();
       const maleVoiceHint = /\b(daniel|george|ryan|arthur|oliver|alex|david|guy|james|thomas|aaron|lee|tom|male)\b/i;
       const femaleVoiceHint = /\b(female|samantha|victoria|zira|susan|aria|sonia|jenny|eva|karen)\b/i;
       const englishVoices = voices.filter((voice) => /^en[-_]/i.test(voice.lang));
-      const voiceScore = (voice) => {
+
+      const score = (voice) => {
         const name = voice.name.toLowerCase();
         return (voice.lang.toLowerCase().startsWith("en-gb") ? 10 : 0)
           + (maleVoiceHint.test(name) ? 30 : 0)
           - (femaleVoiceHint.test(name) ? 30 : 0);
       };
-      const voice = englishVoices.sort((a, b) => voiceScore(b) - voiceScore(a))[0];
-      const utterance = new SpeechSynthesisUtterance(message);
+
+      return englishVoices.sort((a, b) => score(b) - score(a))[0] || null;
+    }
+
+    function speak(text, { interrupt = true, onDone = null } = {}) {
+      if (!("speechSynthesis" in window)) {
+        if (onDone) onDone();
+        return;
+      }
+
+      if (interrupt) {
+        speechSynthesis.cancel();
+      }
+
+      const utterance = new SpeechSynthesisUtterance(text);
+      const voice = pickBritishMaleVoice();
 
       if (voice) {
         utterance.voice = voice;
@@ -77,40 +143,150 @@
         utterance.lang = "en-GB";
       }
 
-      utterance.pitch = 0.78;
-      utterance.rate = 0.92;
+      utterance.pitch = 0.8;
+      utterance.rate = 0.94;
+
       utterance.onstart = () => {
-        hasSpoken = true;
         core.classList.add("active");
       };
-      utterance.onend = () => core.classList.remove("active");
-      utterance.onerror = () => {
-        hasSpoken = false;
+
+      utterance.onend = () => {
         core.classList.remove("active");
+        if (onDone) onDone();
       };
 
-      speechSynthesis.cancel();
+      utterance.onerror = () => {
+        core.classList.remove("active");
+        if (onDone) onDone();
+      };
+
       speechSynthesis.speak(utterance);
     }
 
-    window.addEventListener("load", () => {
-      speakWelcome();
+    function replyToJarvis(transcript) {
+      const now = Date.now();
+      if (now - lastWakeReplyAt < 2500) return;
+      lastWakeReplyAt = now;
 
-      if (speechSynthesis.onvoiceschanged !== undefined) {
-        speechSynthesis.onvoiceschanged = speakWelcome;
+      const clean = transcript.toLowerCase().trim();
+      let reply = "Yes, sir. How can I help?";
+
+      if (clean.includes("time") || clean.includes("الوقت") || clean.includes("الساعة")) {
+        const nowTime = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+        reply = `It is ${nowTime}, sir.`;
+      } else if (clean.includes("status") || clean.includes("report") || clean.includes("كيف حالك")) {
+        reply = "All systems are online and ready, sir.";
       }
 
-      // If the browser blocks speech on an initial automatic load,
-      // the first touch or key press starts it once.
-      const fallback = () => {
-        speakWelcome();
-        window.removeEventListener("pointerdown", fallback);
-        window.removeEventListener("keydown", fallback);
+      statusEl.textContent = `جارفيس: ${reply}`;
+      speak(reply, {
+        interrupt: true,
+        onDone: () => {
+          if (listeningEnabled) {
+            statusEl.textContent = "أستمع... قل Jarvis";
+          }
+        }
+      });
+    }
+
+    function setupRecognition() {
+      if (!SpeechRecognition) {
+        statusEl.textContent = "المتصفح لا يدعم الاستماع الصوتي؛ اضغط للرد";
+        return null;
+      }
+
+      const rec = new SpeechRecognition();
+      rec.lang = "en-US";
+      rec.continuous = true;
+      rec.interimResults = true;
+
+      rec.onstart = () => {
+        listeningEnabled = true;
+        micBtn.classList.add("listening");
+        micBtn.textContent = "إيقاف الميكروفون";
+        statusEl.textContent = "أستمع... قل Jarvis";
       };
 
-      window.addEventListener("pointerdown", fallback, { once: true });
-      window.addEventListener("keydown", fallback, { once: true });
+      rec.onresult = (event) => {
+        let combined = "";
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+          combined += " " + event.results[i][0].transcript;
+        }
+        const normalized = combined.toLowerCase();
+
+        if (normalized.includes("jarvis") || normalized.includes("جارفيس")) {
+          replyToJarvis(normalized);
+        }
+      };
+
+      rec.onerror = (event) => {
+        if (event.error === "not-allowed" || event.error === "service-not-allowed") {
+          listeningEnabled = false;
+          micBtn.classList.remove("listening");
+          micBtn.textContent = "تفعيل الميكروفون";
+          statusEl.textContent = "تم رفض إذن الميكروفون من المتصفح";
+        }
+      };
+
+      rec.onend = () => {
+        if (listeningEnabled) {
+          try {
+            rec.start();
+          } catch (_) {}
+        } else {
+          micBtn.classList.remove("listening");
+          micBtn.textContent = "تفعيل الميكروفون";
+        }
+      };
+
+      return rec;
+    }
+
+    function startJarvisSession() {
+      if (!hasWelcomed) {
+        hasWelcomed = true;
+        speak("Hello, sir.");
+      }
+
+      if (!recognition) {
+        recognition = setupRecognition();
+      }
+
+      if (recognition && !listeningEnabled) {
+        try {
+          recognition.start();
+        } catch (_) {}
+      } else if (!recognition) {
+        replyToJarvis("jarvis");
+      }
+    }
+
+    micBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (listeningEnabled && recognition) {
+        listeningEnabled = false;
+        recognition.stop();
+        micBtn.classList.remove("listening");
+        micBtn.textContent = "تفعيل الميكروفون";
+        statusEl.textContent = "الميكروفون متوقف";
+        return;
+      }
+      startJarvisSession();
     });
+
+    // أول لمسة على الشاشة تشغّل الترحيب لو كان محجوباً
+    window.addEventListener("pointerdown", () => {
+      if (!hasWelcomed) {
+        hasWelcomed = true;
+        speak("Hello, sir.");
+      }
+    }, { once: true });
+
+    if ("speechSynthesis" in window) {
+      speechSynthesis.onvoiceschanged = () => {
+        pickBritishMaleVoice();
+      };
+    }
   </script>
 </body>
 </html>
