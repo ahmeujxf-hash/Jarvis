@@ -79,10 +79,16 @@
 
       utterance.pitch = 0.78;
       utterance.rate = 0.92;
-      utterance.onstart = () => core.classList.add("active");
+      utterance.onstart = () => {
+        hasSpoken = true;
+        core.classList.add("active");
+      };
       utterance.onend = () => core.classList.remove("active");
+      utterance.onerror = () => {
+        hasSpoken = false;
+        core.classList.remove("active");
+      };
 
-      hasSpoken = true;
       speechSynthesis.cancel();
       speechSynthesis.speak(utterance);
     }
